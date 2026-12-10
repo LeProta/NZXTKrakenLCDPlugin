@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QtWidgets>
+#include <windows.h>
 #include "fakes_lcd.h"
 #include "fake_openrgb_api.h"
 #include "ui/KrakenLCDWidget.h"
@@ -40,6 +42,37 @@ void runFor(int ms)
     while (t.elapsed() < ms) QTest::qWait(10);
 }
 
+// OpenRGB's own window is up before a plugin tab is shown: fonts, style and native
+// windowing are already initialised there, so do it here before measuring.
+void warmUpQt()
+{
+    QWidget warm;
+    auto* l = new QVBoxLayout(&warm);
+    auto* cb = new QComboBox; cb->addItems({ QStringLiteral("a"), QStringLiteral("b") });
+    l->addWidget(cb); l->addWidget(new QLabel(QStringLiteral("x"))); l->addWidget(new QPushButton(QStringLiteral("y")));
+    l->addWidget(new QLineEdit); l->addWidget(new QSpinBox); l->addWidget(new QSlider); l->addWidget(new QCheckBox);
+    warm.show();
+    if (!QTest::qWaitForWindowExposed(&warm))
+        qWarning("warm-up window not exposed");
+}
+
+// CPU time (all threads, user + kernel) used by this process so far, in ms.
+double processCpuMs()
+{
+    FILETIME c, e, k, u;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    const auto ms = [](const FILETIME& f) { return (double(f.dwHighDateTime) * 4294967296.0 + f.dwLowDateTime) / 1e4; };
+    return ms(k) + ms(u);
+}
+
+// Mean CPU ms used per second of wall time over ms milliseconds.
+double cpuPerSecond(int ms)
+{
+    const double c0 = processCpuMs();
+    runFor(ms);
+    return (processCpuMs() - c0) * 1000.0 / ms;
+}
+
 } // namespace
 
 class TestLcdWidget : public QObject {
@@ -64,6 +97,7 @@ class TestLcdWidget : public QObject {
         runFor(5000);
         const qint64 hiddenGap = probe.stop();
 
+        warmUpQt();
         t.restart();
         w->resize(1100, 800);
         w->show();
@@ -96,6 +130,31 @@ private slots:
     // Measurements, not pass/fail checks: GUI thread cost of the widget, hidden then shown.
     void guiThreadCostTriple() { measure("triple (5 fps)", DisplayMode::TRIPLE_INFOGRAPHIC); }
     void guiThreadCostClock()  { measure("clock (30 fps)", DisplayMode::CLOCKFACE); }
+
+    // Measurement, not a pass/fail check: CPU used by the whole plugin (render, encode,
+    // sensors, GUI) per second, widget hidden, after a 2 s warm-up; idle = same loop, no widget.
+    void cpuCost()
+    {
+        if (!qEnvironmentVariableIsSet("NZXT_MEASURE_CPU"))
+            QSKIP("~50 s measurement: set NZXT_MEASURE_CPU=1 to run it");
+        const double idle = cpuPerSecond(5000);
+        const struct { const char* name; DisplayMode mode; int style; } cases[] = {
+            { "single", DisplayMode::SINGLE_INFOGRAPHIC, 0 }, { "triple", DisplayMode::TRIPLE_INFOGRAPHIC, 0 },
+            { "clock", DisplayMode::CLOCKFACE, 0 }, { "clock arc", DisplayMode::CLOCKFACE, 1 },
+        };
+        for (const auto& c : cases) {
+            fakeLcd::reset();
+            fakeLcd::state.config.mode = c.mode;
+            fakeLcd::state.config.clockStyle = c.style;
+            auto* w = new KrakenLCDWidget(&m_api);
+            runFor(2000);
+            const double busy = cpuPerSecond(10000);
+            const int sent = fakeLcd::state.framesSent;
+            delete w;
+            qInfo("MEASURE lcd cpu %-9s: %6.1f ms CPU/s (idle loop %4.1f) | frames sent %d",
+                  c.name, busy, idle, sent);
+        }
+    }
 
     // LibreHardwareMonitor can fail on the first call at boot (driver not loaded yet). The
     // pump plugin retries (PumpWorker::maybeRetryLhwm); the LCD values must come back too.

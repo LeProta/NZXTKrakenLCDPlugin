@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QImage>
 #include <QByteArray>
+#include <cstring>
 
 namespace Q565_Encoder {
     constexpr unsigned short MAX_COLORS = 64;
@@ -52,10 +53,10 @@ namespace Q565_Encoder {
         return colorHash;
     }
 
-    inline void encodeFullPixel(QByteArray* encodeArray, quint16 currentPixel) {
-        encodeArray->append(char(Q565_OP_RGB565));
-        encodeArray->append(char(currentPixel & 0xFF));
-        encodeArray->append(char((currentPixel >> 8) & 0xFF));
+    inline void encodeFullPixel(char*& out, quint16 currentPixel) {
+        *out++ = char(Q565_OP_RGB565);
+        *out++ = char(currentPixel & 0xFF);
+        *out++ = char((currentPixel >> 8) & 0xFF);
     }
 
     inline qint8 calculateDiff(quint8 newValue, quint8 previousValue, quint8 max)
@@ -77,7 +78,7 @@ namespace Q565_Encoder {
         }
     }
 
-    inline bool encodeDiff(QByteArray* encodeArray, quint16 r_new, quint16 g_new, quint16 b_new, quint16 previous) {
+    inline bool encodeDiff(char*& out, quint16 r_new, quint16 g_new, quint16 b_new, quint16 previous) {
         quint8 r_prev, g_prev, b_prev;
         qint8 r_diff, g_diff, b_diff;
         r_prev = (previous >> 11) & 0b11111;
@@ -89,13 +90,13 @@ namespace Q565_Encoder {
         b_diff = calculateDiff(b_new, b_prev, 32) + 2;
         // prefer diff over color table
         if ((r_diff <= 3 && r_diff >= 0) && (g_diff <= 3 && g_diff >= 0) && (b_diff <= 3 && b_diff >= 0) ){
-            encodeArray->append(char(Q565_OP_DIFF | r_diff << 4 | g_diff << 2 | b_diff));
+            *out++ = char(Q565_OP_DIFF | r_diff << 4 | g_diff << 2 | b_diff);
             return true;
         }
         return false;
     }
 
-    inline bool encodeIndexDiffed(QByteArray* encodeArray, quint16 r, quint16 g, quint16 b, const ColorTable& colorTable)
+    inline bool encodeIndexDiffed(char*& out, quint16 r, quint16 g, quint16 b, const ColorTable& colorTable)
     {
         qint8 r_diff, g_diff, b_diff;
         quint16 color;
@@ -111,15 +112,15 @@ namespace Q565_Encoder {
                 && b_diff <= 3 && b_diff >= 0) {
                 quint8 byte1 = Q565_OP_INDEX_DIFF | (g_diff << 2) | r_diff;
                 quint8 byte2 = (b_diff << 6) | quint8(k);
-                encodeArray->append(char(byte1));
-                encodeArray->append(char(byte2));
+                *out++ = char(byte1);
+                *out++ = char(byte2);
                 return true;
             }
         }
         return false;
     }
 
-    inline bool encodeLuma(QByteArray* encodeArray, quint16 previous, quint16 r, quint16 g, quint16 b)
+    inline bool encodeLuma(char*& out, quint16 previous, quint16 r, quint16 g, quint16 b)
     {
         quint8 r_prev, g_prev, b_prev;
         qint8 rg_diff, g_diff, bg_diff;
@@ -130,27 +131,27 @@ namespace Q565_Encoder {
         rg_diff = calculateDiff(r, r_prev , 32) - g_diff;
         bg_diff = calculateDiff(b, b_prev, 32)  - g_diff;
         if ((rg_diff >= -8 && rg_diff <= 7) && (g_diff >= -16 && g_diff <= 15) && (bg_diff >= -8 && bg_diff <= 7) ){
-            encodeArray->append(char(Q565_OP_LUMA | ((g_diff + 16) & 0b11111)));
-            encodeArray->append(char(((rg_diff+8) << 4) | (bg_diff+ 8)));
+            *out++ = char(Q565_OP_LUMA | ((g_diff + 16) & 0b11111));
+            *out++ = char(((rg_diff+8) << 4) | (bg_diff+ 8));
             return true;
         }
         return false;
     }
 
-    inline void encodePixel(QByteArray* encodeArray,  quint16 r, quint16 g, quint16 b, quint16 previous, quint16 current, ColorTable& colorTable)
+    inline void encodePixel(char*& out,  quint16 r, quint16 g, quint16 b, quint16 previous, quint16 current, ColorTable& colorTable)
     {
         quint8 colorHash;
         bool wouldAdd = wouldEncodeColorTable(current, colorTable, colorHash);
         if(!wouldAdd && colorHash < MAX_COLORS) {
-            encodeArray->append(char(colorHash));
+            *out++ = char(colorHash);
             return;
         }
-        if(Q565_USE_COMPLEX_OPS && encodeLuma(encodeArray, previous, r, g, b)) {
+        if(Q565_USE_COMPLEX_OPS && encodeLuma(out, previous, r, g, b)) {
 
-        } else if(Q565_USE_COMPLEX_OPS && encodeIndexDiffed(encodeArray, r, g, b, colorTable)) {
+        } else if(Q565_USE_COMPLEX_OPS && encodeIndexDiffed(out, r, g, b, colorTable)) {
             encodeColorTable(current, colorTable);
         } else{
-            encodeFullPixel(encodeArray, current);
+            encodeFullPixel(out, current);
         }
         if(wouldAdd) {
             encodeColorTable(current, colorTable);
@@ -160,20 +161,24 @@ namespace Q565_Encoder {
     inline QByteArray encode(const QImage& image, QByteArray* encodeArray = nullptr) {
         QByteArray localBuffer;
         if(encodeArray == nullptr) {
-            localBuffer.reserve(QRGB_ARRAY_SIZE);
             encodeArray = &localBuffer;
-        } else {
-            encodeArray->resize(0);
         }
         const QImage& convertedImage = image;
-        encodeArray->append(Q565_FORMAT_TAG); // write the magic header
+        // Written through a pointer, not one QByteArray::append() call per byte (most of the
+        // encoding time). Worst case: 3 bytes a pixel (a run byte stands for at least one pixel
+        // that wrote nothing) plus the 8-byte header and the end byte.
+        encodeArray->resize(9 + 3 * qsizetype(convertedImage.width()) * convertedImage.height());
+        char* const begin = encodeArray->data();
+        char* out = begin;
+        std::memcpy(out, Q565_FORMAT_TAG, 4); // write the magic header
+        out += 4;
         quint16 w16(convertedImage.width());
         quint16 h16(convertedImage.height());
         // encode in little endian
-        encodeArray->append(char(w16 & 0xFF));
-        encodeArray->append(char(w16 >> 8));
-        encodeArray->append(char(h16 & 0xFF));
-        encodeArray->append(char(h16 >> 8));
+        *out++ = char(w16 & 0xFF);
+        *out++ = char(w16 >> 8);
+        *out++ = char(h16 & 0xFF);
+        *out++ = char(h16 >> 8);
         quint16 previous16 = 0;
         quint8 r_new, g_new, b_new;
         quint16 currentPixel = 0;
@@ -192,7 +197,7 @@ namespace Q565_Encoder {
                 if((previousRgb == rgb) && ( y > 0 || x > 0) ) {
                     if( run > 61) {
                         run -= 1;
-                        encodeArray->append(char(Q565_OP_RUN | run));
+                        *out++ = char(Q565_OP_RUN | run);
                         run = 1;
                     } else {
                         ++run;
@@ -202,15 +207,15 @@ namespace Q565_Encoder {
                     currentPixel = get565Pixel2(rgb);
                     if(run >= 1) {
                         run -= 1;
-                        encodeArray->append(char(Q565_OP_RUN | run));
+                        *out++ = char(Q565_OP_RUN | run);
                         run = 0;
                     }
                     r_new = (currentPixel >> 11) & 0b11111;
                     g_new = (currentPixel >> 5)  & 0b111111;
                     b_new = currentPixel         & 0b11111;
                     // prefer diff over color table
-                    if (!encodeDiff(encodeArray, r_new, g_new, b_new, previous16)){
-                        encodePixel(encodeArray, r_new, g_new, b_new, previous16, currentPixel, colorTable);
+                    if (!encodeDiff(out, r_new, g_new, b_new, previous16)){
+                        encodePixel(out, r_new, g_new, b_new, previous16, currentPixel, colorTable);
                     }
                 }
                 previous16 = currentPixel;
@@ -219,9 +224,10 @@ namespace Q565_Encoder {
         }
         if(run >= 1) {
             --run;
-            encodeArray->append(char(Q565_OP_RUN | run));
+            *out++ = char(Q565_OP_RUN | run);
         }
-        encodeArray->append(char(Q565_OP_END));
+        *out++ = char(Q565_OP_END);
+        encodeArray->resize(out - begin);
         return (*encodeArray);
     }
 };

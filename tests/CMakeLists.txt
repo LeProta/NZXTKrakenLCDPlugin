@@ -14,13 +14,13 @@ set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 if(NOT LHWM_WRAPPER_DIR)
     set(LHWM_WRAPPER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/lhwm-cpp-wrapper")
 endif()
-add_executable(bench_render bench_render.cpp
+# Linked against tests/fakes_lcd.cpp, not lhwm-cpp-wrapper.lib: no LibreHardwareMonitor, no USB.
+add_executable(bench_render bench_render.cpp fakes_lcd.cpp fakes_lcd.h ${SRC}/ui/UpdateChecker.h
     ${SRC}/renderer/FrameRenderer.cpp ${SRC}/sensors/SystemSensors.cpp)
-target_include_directories(bench_render PRIVATE ${SRC} ${LHWM_WRAPPER_DIR})
+target_include_directories(bench_render PRIVATE ${SRC} ${CMAKE_CURRENT_SOURCE_DIR} ${LHWM_WRAPPER_DIR})
 target_compile_options(bench_render PRIVATE /EHa /utf-8 /bigobj)
 target_compile_definitions(bench_render PRIVATE NOMINMAX _USE_MATH_DEFINES)
-target_link_libraries(bench_render PRIVATE Qt6::Core Qt6::Gui
-    "${LHWM_WRAPPER_DIR}/x64/Release/lhwm-cpp-wrapper.lib")
+target_link_libraries(bench_render PRIVATE Qt6::Core Qt6::Gui)
 
 # GUI thread test of the plugin widget against fakes (no USB, no LibreHardwareMonitor, no network).
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Test)
@@ -48,3 +48,10 @@ target_compile_options(tst_lcddevice PRIVATE /EHa /utf-8)
 target_compile_definitions(tst_lcddevice PRIVATE NOMINMAX)
 target_link_libraries(tst_lcddevice PRIVATE Qt6::Core Qt6::Test)
 add_test(NAME tst_lcddevice COMMAND tst_lcddevice)
+
+# q565 encoder against a copy of the encoder before its speed-up (tests/q565_reference.h).
+add_executable(tst_q565 tst_q565.cpp q565_reference.h ${SRC}/device/q565.h)
+target_include_directories(tst_q565 PRIVATE ${SRC} ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(tst_q565 PRIVATE /utf-8)
+target_link_libraries(tst_q565 PRIVATE Qt6::Gui Qt6::Test)
+add_test(NAME tst_q565 COMMAND tst_q565)

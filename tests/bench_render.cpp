@@ -8,7 +8,9 @@
 
 using namespace NZXTKraken;
 
-struct Stat { double render = 0, scale = 0, q565 = 0, jpeg = 0; qint64 q565Bytes = 0, jpegBytes = 0; };
+// Per-frame cost of each step of KrakenWorker::renderTick (worker thread) and of
+// LCDPreviewWidget::setFrame (GUI thread). Sensors come from tests/fakes_lcd.cpp.
+struct Stat { double render = 0, scale = 0, q565 = 0, jpeg = 0, hash = 0, preview = 0; qint64 q565Bytes = 0, jpegBytes = 0; };
 
 static Stat run(FrameRenderer& r, const FrameConfig& cfg, int frames)
 {
@@ -25,6 +27,15 @@ static Stat run(FrameRenderer& r, const FrameConfig& cfg, int frames)
         s.q565Bytes += q.size();
 
         t.start();
+        volatile size_t h = qHash(q);   // unchanged-frame check
+        (void)h;
+        s.hash += t.nsecsElapsed() / 1e6;
+
+        t.start();
+        const QImage preview = frame.scaled(208, 208, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        s.preview += t.nsecsElapsed() / 1e6;
+
+        t.start();
         const QImage small = frame.scaled(480, 480, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         s.scale += t.nsecsElapsed() / 1e6;
 
@@ -33,7 +44,7 @@ static Stat run(FrameRenderer& r, const FrameConfig& cfg, int frames)
         s.jpeg += t.nsecsElapsed() / 1e6;
         s.jpegBytes += j.size();
     }
-    s.render /= frames; s.scale /= frames; s.q565 /= frames; s.jpeg /= frames;
+    s.render /= frames; s.scale /= frames; s.q565 /= frames; s.jpeg /= frames; s.hash /= frames; s.preview /= frames;
     s.q565Bytes /= frames; s.jpegBytes /= frames;
     return s;
 }
@@ -55,24 +66,30 @@ int main(int argc, char** argv)
     }
 
     SystemSensors sensors;
+    sensors.startPolling();          // fake LibreHardwareMonitor: every sensor reads 42
+    sensors.setLiquidTemp(31.5f);
     FrameRenderer r(&sensors);
 
     struct Case { const char* name; FrameConfig cfg; };
     QVector<Case> cases;
     FrameConfig c;
     c.mode = DisplayMode::SINGLE_INFOGRAPHIC; cases.append({ "single infographic", c });
+    c.mode = DisplayMode::DUAL_INFOGRAPHIC;   cases.append({ "dual infographic", c });
     c.mode = DisplayMode::TRIPLE_INFOGRAPHIC; cases.append({ "triple infographic", c });
     c.mode = DisplayMode::CLOCKFACE;          cases.append({ "clock", c });
+    c.clockStyle = 1;                         cases.append({ "clock arc", c });
+    c.clockStyle = 2;                         cases.append({ "clock digital", c });
     c.mode = DisplayMode::AUDIO_VISUAL;       cases.append({ "audio visual", c });
+    c.mode = DisplayMode::NOW_PLAYING;        cases.append({ "now playing (idle)", c });
     c.mode = DisplayMode::IMAGE_GIF; c.gifPath = img; cases.append({ "static image", c });
 
-    std::printf("%-20s %9s %9s %9s %9s %11s %11s\n", "mode (ms/frame)", "render", "q565", "scale480", "jpeg480",
-                "q565 bytes", "jpeg bytes");
+    std::printf("%-20s %9s %9s %9s %9s %9s %9s %11s %11s\n", "mode (ms/frame)", "render", "q565", "hash",
+                "prev208", "scale480", "jpeg480", "q565 bytes", "jpeg bytes");
     for (const Case& k : cases) {
         run(r, k.cfg, 5);
         const Stat s = run(r, k.cfg, frames);
-        std::printf("%-20s %9.2f %9.2f %9.2f %9.2f %11lld %11lld\n", k.name, s.render, s.q565,
-                    s.scale, s.jpeg, s.q565Bytes, s.jpegBytes);
+        std::printf("%-20s %9.2f %9.2f %9.2f %9.2f %9.2f %9.2f %11lld %11lld\n", k.name, s.render, s.q565,
+                    s.hash, s.preview, s.scale, s.jpeg, s.q565Bytes, s.jpegBytes);
     }
     return 0;
 }

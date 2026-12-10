@@ -156,17 +156,21 @@ private slots:
                     im.setPixel(x, y, qRgb((x * 255) / 1200, (y * 255) / 1200, ((x ^ y) * 37) & 0xFF));
             QVERIFY(im.save(picture));
         }
+        const QString gif = qEnvironmentVariable("NZXT_MEASURE_GIF");   // optional: an animated GIF to measure
         const double idle = cpuPerSecond(5000);
-        const struct { const char* name; DisplayMode mode; int style; } cases[] = {
-            { "single", DisplayMode::SINGLE_INFOGRAPHIC, 0 }, { "triple", DisplayMode::TRIPLE_INFOGRAPHIC, 0 },
-            { "clock", DisplayMode::CLOCKFACE, 0 }, { "clock arc", DisplayMode::CLOCKFACE, 1 }, { "digital", DisplayMode::CLOCKFACE, 2 },
-            { "picture", DisplayMode::IMAGE_GIF, 0 },
+        const struct { const char* name; DisplayMode mode; int style; bool gif; } cases[] = {
+            { "single", DisplayMode::SINGLE_INFOGRAPHIC, 0, false }, { "triple", DisplayMode::TRIPLE_INFOGRAPHIC, 0, false },
+            { "clock", DisplayMode::CLOCKFACE, 0, false }, { "clock arc", DisplayMode::CLOCKFACE, 1, false },
+            { "digital", DisplayMode::CLOCKFACE, 2, false }, { "picture", DisplayMode::IMAGE_GIF, 0, false },
+            { "gif", DisplayMode::IMAGE_GIF, 0, true },
         };
         for (const auto& c : cases) {
+            if (c.gif && gif.isEmpty())
+                continue;
             fakeLcd::reset();
             fakeLcd::state.config.mode = c.mode;
             fakeLcd::state.config.clockStyle = c.style;
-            fakeLcd::state.config.gifPath = picture;
+            fakeLcd::state.config.gifPath = c.gif ? gif : picture;
             auto* w = new KrakenLCDWidget(&m_api);
             runFor(2000);
             const double busy = cpuPerSecond(10000);

@@ -52,7 +52,7 @@ FrameConfig KrakenWorker::currentConfig()
 bool KrakenWorker::tryOpenDevice()
 {
     if (!m_device->open()) return false;
-    m_lastPayloadHash = 0;   // a reopened device shows nothing until the next frame
+    m_lastSentFrame = QImage();   // a reopened device shows nothing until the next frame
     const FrameConfig cfg = currentConfig();
     m_device->setBrightness(cfg.brightness);
     emit deviceOpened(QString::fromStdString(m_device->deviceName()), true);
@@ -175,6 +175,11 @@ void KrakenWorker::renderTick()
     }
 
     if (m_device->isOpen() && m_device->info()) {
+        // Unchanged frame (static image, infographic between sensor ticks): resend once per second
+        // only. Compared before scaling and encoding, which an unchanged frame no longer pays for.
+        if (frame == m_lastSentFrame && m_lastSendClock.isValid() && m_lastSendClock.elapsed() < 1000)
+            return;
+
         QImage target = frame;
         if (m_device->info()->lcdWidth != frame.width())
             target = frame.scaled(m_device->info()->lcdWidth, m_device->info()->lcdHeight,
@@ -184,13 +189,8 @@ void KrakenWorker::renderTick()
                            ? FrameRenderer::toQ565(target)
                            : FrameRenderer::toJpeg(target, 90);
 
-        // Unchanged frame (static image, infographic between sensor ticks): resend once per second only.
-        const size_t hash = qHash(payload);
-        if (hash == m_lastPayloadHash && m_lastSendClock.isValid() && m_lastSendClock.elapsed() < 1000)
-            return;
-
-        const bool sent   = m_device->sendFrame(payload);
-        m_lastPayloadHash = sent ? hash : 0;
+        const bool sent = m_device->sendFrame(payload);
+        m_lastSentFrame = sent ? frame : QImage();
         if (sent) {
             m_sendFailCount = 0;
             m_lastSendClock.restart();

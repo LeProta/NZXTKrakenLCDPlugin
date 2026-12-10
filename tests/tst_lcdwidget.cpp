@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <QtWidgets>
 #include <windows.h>
+#include <intrin.h>
 #include "fakes_lcd.h"
 #include "fake_openrgb_api.h"
 #include "ui/KrakenLCDWidget.h"
@@ -56,13 +57,20 @@ void warmUpQt()
         qWarning("warm-up window not exposed");
 }
 
-// CPU time (all threads, user + kernel) used by this process so far, in ms.
+// CPU time (all threads, user + kernel) used by this process so far, in ms. Counted in
+// cycles (QueryProcessCycleTime, exact) rather than GetProcessTimes (15.6 ms quanta), and
+// converted with the time-stamp counter rate measured once.
 double processCpuMs()
 {
-    FILETIME c, e, k, u;
-    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
-    const auto ms = [](const FILETIME& f) { return (double(f.dwHighDateTime) * 4294967296.0 + f.dwLowDateTime) / 1e4; };
-    return ms(k) + ms(u);
+    static const double tscPerMs = [] {
+        QElapsedTimer t; t.start();
+        const unsigned long long c0 = __rdtsc();
+        while (t.elapsed() < 200) {}
+        return double(__rdtsc() - c0) / (t.nsecsElapsed() / 1e6);
+    }();
+    ULONG64 cycles = 0;
+    QueryProcessCycleTime(GetCurrentProcess(), &cycles);
+    return double(cycles) / tscPerMs;
 }
 
 // Mean CPU ms used per second of wall time over ms milliseconds.
@@ -137,15 +145,26 @@ private slots:
     {
         if (!qEnvironmentVariableIsSet("NZXT_MEASURE_CPU"))
             QSKIP("~50 s measurement: set NZXT_MEASURE_CPU=1 to run it");
+        QTemporaryDir tmp;
+        const QString picture = tmp.filePath(QStringLiteral("picture.png"));   // bench_render's test picture
+        {
+            QImage im(1200, 1200, QImage::Format_RGB32);
+            for (int y = 0; y < im.height(); ++y)
+                for (int x = 0; x < im.width(); ++x)
+                    im.setPixel(x, y, qRgb((x * 255) / 1200, (y * 255) / 1200, ((x ^ y) * 37) & 0xFF));
+            QVERIFY(im.save(picture));
+        }
         const double idle = cpuPerSecond(5000);
         const struct { const char* name; DisplayMode mode; int style; } cases[] = {
             { "single", DisplayMode::SINGLE_INFOGRAPHIC, 0 }, { "triple", DisplayMode::TRIPLE_INFOGRAPHIC, 0 },
             { "clock", DisplayMode::CLOCKFACE, 0 }, { "clock arc", DisplayMode::CLOCKFACE, 1 },
+            { "picture", DisplayMode::IMAGE_GIF, 0 },
         };
         for (const auto& c : cases) {
             fakeLcd::reset();
             fakeLcd::state.config.mode = c.mode;
             fakeLcd::state.config.clockStyle = c.style;
+            fakeLcd::state.config.gifPath = picture;
             auto* w = new KrakenLCDWidget(&m_api);
             runFor(2000);
             const double busy = cpuPerSecond(10000);
@@ -154,6 +173,20 @@ private slots:
             qInfo("MEASURE lcd cpu %-9s: %6.1f ms CPU/s (idle loop %4.1f) | frames sent %d",
                   c.name, busy, idle, sent);
         }
+    }
+
+    // An unchanged frame is not sent again for a second, then is (the device needs it).
+    void unchangedFrameIsResentEverySecond()
+    {
+        fakeLcd::reset();
+        fakeLcd::state.config.mode = DisplayMode::TRIPLE_INFOGRAPHIC;   // fake sensors do not change
+        fakeLcd::state.sendFrameMs = 0;
+        KrakenLCDWidget w(&m_api);
+        QTRY_VERIFY_WITH_TIMEOUT(fakeLcd::state.framesSent >= 1, 3000);
+        const int first = fakeLcd::state.framesSent;
+        runFor(3300);
+        const int resent = fakeLcd::state.framesSent - first;
+        QVERIFY2(resent >= 2 && resent <= 4, qPrintable(QString::number(resent)));
     }
 
     // LibreHardwareMonitor can fail on the first call at boot (driver not loaded yet). The

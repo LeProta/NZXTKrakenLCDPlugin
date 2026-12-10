@@ -67,7 +67,8 @@ void KrakenWorker::setConfig(const FrameConfig& cfg)
     {
         QMutexLocker lk(&m_cfgMutex);
         modeChanged = (cfg.mode != m_cfg.mode)
-                   || (modeUsesMedia(cfg) != modeUsesMedia(m_cfg));
+                   || (modeUsesMedia(cfg) != modeUsesMedia(m_cfg))
+                   || (cfg.clockStyle != m_cfg.clockStyle);
         m_cfg = cfg;
     }
     if (modeChanged)
@@ -138,8 +139,10 @@ void KrakenWorker::applyCadence()
 
     int interval;
     if (cfg.mode == DisplayMode::AUDIO_VISUAL || modeUsesMedia(cfg)) interval = screenMs;
-    else if (cfg.mode == DisplayMode::NOW_PLAYING
-             || cfg.mode == DisplayMode::CLOCKFACE) interval = std::max(screenMs, 33);  // 30 fps is smooth enough
+    else if (cfg.mode == DisplayMode::NOW_PLAYING                             // scrolling text
+             || (cfg.mode == DisplayMode::CLOCKFACE                           // analog: seconds hand;
+                 && cfg.clockStyle != 1 && cfg.clockStyle != 2))              // arc, digital: hh:mm only
+                                               interval = std::max(screenMs, 33);  // 30 fps is smooth enough
     else                                       interval = std::max(screenMs, 200);
 
     m_renderTimer->setInterval(interval);

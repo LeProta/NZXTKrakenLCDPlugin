@@ -9,6 +9,8 @@
 #include "fakes_lcd.h"
 #include "fake_openrgb_api.h"
 #include "ui/KrakenLCDWidget.h"
+#include "ui/KrakenWorker.h"
+#include "device/NZXTKrakenDevice.h"
 #include "ui/KrakenOpenRGBSettings.h"
 
 using namespace NZXTKraken;
@@ -157,7 +159,7 @@ private slots:
         const double idle = cpuPerSecond(5000);
         const struct { const char* name; DisplayMode mode; int style; } cases[] = {
             { "single", DisplayMode::SINGLE_INFOGRAPHIC, 0 }, { "triple", DisplayMode::TRIPLE_INFOGRAPHIC, 0 },
-            { "clock", DisplayMode::CLOCKFACE, 0 }, { "clock arc", DisplayMode::CLOCKFACE, 1 },
+            { "clock", DisplayMode::CLOCKFACE, 0 }, { "clock arc", DisplayMode::CLOCKFACE, 1 }, { "digital", DisplayMode::CLOCKFACE, 2 },
             { "picture", DisplayMode::IMAGE_GIF, 0 },
         };
         for (const auto& c : cases) {
@@ -187,6 +189,49 @@ private slots:
         runFor(3300);
         const int resent = fakeLcd::state.framesSent - first;
         QVERIFY2(resent >= 2 && resent <= 4, qPrintable(QString::number(resent)));
+    }
+
+    // Frames drawn per 2 s by the worker for each clock style. The arc and digital clocks show
+    // hours and minutes only: drawn 5 times a second like the infographics, not 30. The analog
+    // clock keeps 30 for its seconds hand. A style change while running applies at once.
+    void clockCadence_data()
+    {
+        QTest::addColumn<int>("startStyle");
+        QTest::addColumn<int>("style");
+        QTest::addColumn<int>("minFrames");
+        QTest::addColumn<int>("maxFrames");
+        QTest::newRow("analog") << 0 << 0 << 30 << 70;
+        QTest::newRow("arc") << 1 << 1 << 6 << 14;
+        QTest::newRow("digital") << 2 << 2 << 6 << 14;
+        QTest::newRow("analog -> arc") << 0 << 1 << 6 << 14;
+        QTest::newRow("arc -> analog") << 1 << 0 << 30 << 70;
+    }
+    void clockCadence()
+    {
+        QFETCH(int, startStyle);
+        QFETCH(int, style);
+        QFETCH(int, minFrames);
+        QFETCH(int, maxFrames);
+        fakeLcd::reset();
+        fakeLcd::state.sendFrameMs = 0;
+        NZXTKrakenDevice dev;
+        SystemSensors sensors;
+        KrakenWorker worker(&dev, &sensors);
+        FrameConfig cfg;
+        cfg.mode = DisplayMode::CLOCKFACE;
+        cfg.clockStyle = startStyle;
+        worker.setConfig(cfg);
+        int frames = 0;
+        connect(&worker, &KrakenWorker::previewReady, this, [&] { ++frames; });
+        worker.start();
+        runFor(500);
+        cfg.clockStyle = style;
+        worker.setConfig(cfg);
+        QTest::qWait(50);
+        frames = 0;
+        runFor(2000);
+        worker.stop();
+        QVERIFY2(frames >= minFrames && frames <= maxFrames, qPrintable(QString::number(frames)));
     }
 
     // LibreHardwareMonitor can fail on the first call at boot (driver not loaded yet). The

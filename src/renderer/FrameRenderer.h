@@ -318,6 +318,7 @@ private:
 
     QPixmap        m_gifScaled;
     int            m_gifScaledNo = -1;
+    QImage         m_gifSource;      // GIF frame m_gifScaled was scaled from
 
     QVector<float> m_audioBands;
     QMutex         m_audioMutex;

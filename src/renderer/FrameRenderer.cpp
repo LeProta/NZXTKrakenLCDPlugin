@@ -451,8 +451,13 @@ void FrameRenderer::renderBackground(QPainter& p, const FrameConfig& cfg,
         if (fno != m_gifScaledNo || m_gifScaled.isNull()) {
             QPixmap frame = gif->currentPixmap();
             if (!frame.isNull()) {
-                m_gifScaled = frame.scaled(LCD_W, LCD_H,
-                    Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                // GIFs often repeat a frame unchanged: scaling it again (2 ms) would give the same pixmap.
+                const QImage source = frame.toImage();
+                if (m_gifScaled.isNull() || source != m_gifSource) {
+                    m_gifScaled = frame.scaled(LCD_W, LCD_H,
+                        Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+                    m_gifSource = source;
+                }
                 m_gifScaledNo = fno;
             } else {
                 m_gifScaled   = QPixmap();

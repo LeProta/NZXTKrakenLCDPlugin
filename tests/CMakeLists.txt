@@ -37,3 +37,14 @@ target_compile_definitions(tst_lcdwidget PRIVATE NOMINMAX _USE_MATH_DEFINES)
 target_link_libraries(tst_lcdwidget PRIVATE Qt6::Widgets Qt6::Test ole32 windowsapp)
 enable_testing()
 add_test(NAME tst_lcdwidget COMMAND tst_lcdwidget)
+
+# NZXTKrakenDevice against in-memory hidapi/libusb (tests/fake_hidapi_libusb.cpp): no real device.
+add_executable(tst_lcddevice tst_lcddevice.cpp fake_hidapi_libusb.cpp fake_hidapi_libusb.h
+    ${SRC}/device/NZXTKrakenDevice.cpp ${SRC}/device/NZXTKrakenDevice.h)
+target_include_directories(tst_lcddevice PRIVATE ${SRC} ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/hidapi/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libusb/include)
+target_compile_options(tst_lcddevice PRIVATE /EHa /utf-8)
+target_compile_definitions(tst_lcddevice PRIVATE NOMINMAX)
+target_link_libraries(tst_lcddevice PRIVATE Qt6::Core Qt6::Test)
+add_test(NAME tst_lcddevice COMMAND tst_lcddevice)

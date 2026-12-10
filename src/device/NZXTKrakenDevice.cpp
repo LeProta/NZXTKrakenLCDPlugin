@@ -381,6 +381,10 @@ bool NZXTKrakenDevice::sendFrame(const QByteArray& imageData, uint8_t streamKind
 bool NZXTKrakenDevice::readSensors(DeviceReadings& out)
 {
     QMutexLocker lock(&m_sendMutex);
+    {
+        uint8_t discard[64];
+        for (int i = 0; i < 64 && readHIDResponse(discard, sizeof(discard), 1); ++i) {}
+    }
     const uint8_t req[2] = { 0x74, 0x01 };
     if (!sendHIDCommand(req, sizeof(req)))
         return false;

@@ -21,3 +21,19 @@ target_compile_options(bench_render PRIVATE /EHa /utf-8 /bigobj)
 target_compile_definitions(bench_render PRIVATE NOMINMAX _USE_MATH_DEFINES)
 target_link_libraries(bench_render PRIVATE Qt6::Core Qt6::Gui
     "${LHWM_WRAPPER_DIR}/x64/Release/lhwm-cpp-wrapper.lib")
+
+# GUI thread test of the plugin widget against fakes (no USB, no LibreHardwareMonitor, no network).
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Test)
+add_executable(tst_lcdwidget tst_lcdwidget.cpp fakes_lcd.cpp fakes_lcd.h fake_openrgb_api.h
+    ${SRC}/ui/KrakenLCDWidget.cpp ${SRC}/ui/KrakenLCDWidget.h
+    ${SRC}/ui/KrakenWorker.cpp ${SRC}/ui/KrakenWorker.h
+    ${SRC}/ui/KrakenColorPicker.cpp ${SRC}/ui/KrakenColorPicker.h
+    ${SRC}/ui/KrakenMediaCache.cpp ${SRC}/ui/KrakenOpenRGBSettings.cpp ${SRC}/ui/UpdateChecker.h
+    ${SRC}/renderer/FrameRenderer.cpp ${SRC}/sensors/SystemSensors.cpp ${SRC}/sensors/MediaSession.cpp)
+target_include_directories(tst_lcdwidget PRIVATE ${SRC} ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/openrgb ${LHWM_WRAPPER_DIR})
+target_compile_options(tst_lcdwidget PRIVATE /EHa /utf-8 /bigobj)
+target_compile_definitions(tst_lcdwidget PRIVATE NOMINMAX _USE_MATH_DEFINES)
+target_link_libraries(tst_lcdwidget PRIVATE Qt6::Widgets Qt6::Test ole32 windowsapp)
+enable_testing()
+add_test(NAME tst_lcdwidget COMMAND tst_lcdwidget)

@@ -60,6 +60,8 @@ private:
     void pollOnce();
     void buildSensorMap();
     bool                          m_mapBuilt = false;
+    int                           m_mapRetriesLeft = 8;
+    int                           m_mapRetryTick   = 8;
     QMap<SensorType, std::string> m_ids;
     mutable QMutex                m_mutex;
     QMap<SensorType, SensorValue> m_values;

@@ -133,6 +133,7 @@ void SystemSensors::buildSensorMap()
     } catch (...) {
         qWarning() << "[KrakenLCD/Sensors] LHWM::GetHardwareSensorMap threw an exception "
                       "(lhwm-wrapper.dll present but .NET/driver failing?).";
+        m_mapBuilt = false;   // LHM not started: pollOnce() retries, like the pump plugin
         return;
     }
 
@@ -198,6 +199,11 @@ void SystemSensors::buildSensorMap()
 
 void SystemSensors::pollOnce()
 {
+    if (!m_mapBuilt && m_mapRetriesLeft > 0 && --m_mapRetryTick <= 0) {
+        m_mapRetryTick = 8;
+        --m_mapRetriesLeft;
+        buildSensorMap();
+    }
     pinGpuDriverModules();
 
     auto readId = [&](SensorType t, const char* unit, bool clampPct) -> SensorValue {

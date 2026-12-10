@@ -96,6 +96,20 @@ private slots:
     // Measurements, not pass/fail checks: GUI thread cost of the widget, hidden then shown.
     void guiThreadCostTriple() { measure("triple (5 fps)", DisplayMode::TRIPLE_INFOGRAPHIC); }
     void guiThreadCostClock()  { measure("clock (30 fps)", DisplayMode::CLOCKFACE); }
+
+    // LibreHardwareMonitor can fail on the first call at boot (driver not loaded yet). The
+    // pump plugin retries (PumpWorker::maybeRetryLhwm); the LCD values must come back too.
+    void sensorsRecoverAfterFailedLhmStart()
+    {
+        fakeLcd::reset();
+        fakeLcd::state.lhwmMapFailures = 1;
+        SystemSensors sensors;
+        sensors.startPolling();
+        QTRY_VERIFY_WITH_TIMEOUT(sensors.read(SensorType::CPU_TEMP).available, 12000);
+        QCOMPARE(sensors.read(SensorType::CPU_TEMP).value, 42.f);
+        QCOMPARE(int(fakeLcd::state.lhwmMapCalls), 2);
+        sensors.shutdown();
+    }
 };
 
 QTEST_MAIN(TestLcdWidget)

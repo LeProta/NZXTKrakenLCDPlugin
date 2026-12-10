@@ -391,15 +391,18 @@ bool NZXTKrakenDevice::readSensors(DeviceReadings& out)
 
     const int maxBuf = hidReportLen() + 1;
     std::vector<uint8_t> buf(maxBuf, 0);
-    if (!readHIDResponse(buf.data(), buf.size(), 300))
-        return false;
-
-    int off = 0;
-    if (buf[0] == 0x00 && buf[1] == 0x75 && buf[2] == 0x01)
-        off = 1;
-    const uint8_t* p = buf.data() + off;
-
-    if (p[0] != 0x75 || p[1] != 0x01)
+    const uint8_t* p = nullptr;
+    QElapsedTimer deadline;
+    deadline.start();
+    while (!p && deadline.elapsed() < 300) {
+        std::fill(buf.begin(), buf.end(), 0);
+        if (!readHIDResponse(buf.data(), buf.size(), 100))
+            continue;
+        const int off = (buf[0] == 0x00 && buf[1] == 0x75 && buf[2] == 0x01) ? 1 : 0;
+        if (buf[off] == 0x75 && buf[off + 1] == 0x01)
+            p = buf.data() + off;   // other reports (answers to other commands) are skipped
+    }
+    if (!p)
         return false;
 
     out.liquidTemp = static_cast<float>(p[15]) + static_cast<float>(p[16]) / 10.0f;

@@ -60,6 +60,24 @@ private slots:
         QCOMPARE(r.liquidTemp, 31.5f);
         QCOMPARE(r.pumpRPM, 2000);
     }
+
+    // Another report (answer to another command, from this or the pump plugin's handle)
+    // can arrive between the drain and the status reply: skip it, as the pump plugin does.
+    void readSensorsSkipsOtherReports()
+    {
+        NZXTKrakenDevice dev;
+        attachFakeHid(dev);
+        fakeHid::onWrite = [](const std::vector<uint8_t>& cmd) {
+            if (cmd.size() >= 2 && cmd[0] == 0x74 && cmd[1] == 0x01) {
+                fakeHid::inputQueue.push_back({ 0x73, 0x01, 0x00, 0x00 });
+                fakeHid::inputQueue.push_back(statusReport(31.5f));
+            }
+        };
+
+        DeviceReadings r;
+        QVERIFY(dev.readSensors(r));
+        QCOMPARE(r.liquidTemp, 31.5f);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestLcdDevice)
